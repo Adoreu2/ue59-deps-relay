@@ -13,7 +13,7 @@ jobs:
       - name: clone engine source
         run: git clone --depth 1 --branch 5.9.0-release https://github.com/UnrealEngine/UnrealEngine.git ue
       - name: download dependencies
-        run: cd ue && ./Setup.sh --threads=16
+        run: cd ue && ./Setup.sh --threads=16 --no-cache --exclude=Android --exclude=IOS --exclude=TVOS --exclude=Mac --http-timeout-multiplier=3 --max-retries=8
       - name: pack untracked payload
         run: |
           cd ue
