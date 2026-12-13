@@ -1,4 +1,4 @@
-name: fetch-ue59-deps
+name: fetch-ue59-packs
 on:
   push:
     branches: [main]
@@ -11,49 +11,18 @@ jobs:
     timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
-      - name: show disk layout
-        run: df -h
-      - name: clone engine source
-        run: git clone --depth 1 --branch 5.9.0-release https://github.com/UnrealEngine/UnrealEngine.git ue
-      - name: download deps to cache with size guard
+      - name: decode script
         run: |
-          cd ue
-          nohup ./Setup.sh --threads=16 > /tmp/setup.log 2>&1 &
-          SPID=$!
-          COMPLETE=0
-          while sleep 10; do
-            if ! kill -0 $SPID 2>/dev/null; then echo SETUP_EXITED; break; fi
-            CS=$(du -sxm .git/ue-gitdeps 2>/dev/null | cut -f1); CS=${CS:-0}
-            NF=$(find .git/ue-gitdeps -type f 2>/dev/null | wc -l)
-            FREE=$(df -m --output=avail . | tail -1)
-            echo cache=${CS}M files=${NF} free=${FREE}M
-            if [ "$CS" -ge 30500 ] || [ "$NF" -ge 129500 ]; then COMPLETE=1; sleep 6; pkill -9 -f GitDependencies; kill -9 $SPID; echo CACHE_COMPLETE; break; fi
-            if [ "$FREE" -lt 6000 ]; then pkill -9 -f GitDependencies; kill -9 $SPID; echo DISK_GUARD_KILL; break; fi
-          done
-          sleep 3; pkill -9 -f GitDependencies 2>/dev/null || true
-          du -sh .git/ue-gitdeps; find .git/ue-gitdeps -type f | wc -l
-          NF=$(find .git/ue-gitdeps -type f | wc -l)
-          if [ "$NF" -lt 129500 ]; then echo INCOMPLETE_CACHE; exit 1; fi
-      - name: chunk-upload cache to release
+          cat > /tmp/py.b64 <<'B64EOF'
+          IyEvdXNyL2Jpbi9lbnYgcHl0aG9uMwppbXBvcnQgcmUsIG9zLCBnemlwLCBoYXNobGliLCBzdWJwcm9jZXNzLCB1cmxsaWIucmVxdWVzdCwgY29uY3VycmVudC5mdXR1cmVzIGFzIGNmCgpYTUxfVVJMID0gJ2h0dHBzOi8vcmF3LmdpdGh1YnVzZXJjb250ZW50LmNvbS9VbnJlYWxFbmdpbmUvVW5yZWFsRW5naW5lLzUuOS4wLXJlbGVhc2UvRW5naW5lL0J1aWxkL0NvbW1pdC5naXRkZXBzLnhtbCcKQ0ROID0gJ2h0dHBzOi8vY2RuLnVucmVhbGVuZ2luZS5jb20vZGVwZW5kZW5jaWVzJwpQQUNLRElSID0gJy90bXAvcGFja3MnCkNIVU5LX0JZVEVTID0gNF81MDBfMDAwXzAwMApSRVBPID0gb3MuZW52aXJvblsnR0lUSFVCX1JFUE9TSVRPUlknXQoKb3MubWFrZWRpcnMoUEFDS0RJUiwgZXhpc3Rfb2s9VHJ1ZSkKdXJsbGliLnJlcXVlc3QudXJscmV0cmlldmUoWE1MX1VSTCwgJy90bXAvbWFuaWZlc3QueG1sJykKeCA9IG9wZW4oJy90bXAvbWFuaWZlc3QueG1sJywgZW5jb2Rpbmc9J3V0Zi04JykucmVhZCgpCnBhY2tzID0gcmUuZmluZGFsbChyJzxQYWNrIEhhc2g9IihbMC05YS1mXXs0MH0pIiBTaXplPSIoXGQrKSIgQ29tcHJlc3NlZFNpemU9IihcZCspIiBSZW1vdGVQYXRoPSIoW14iXSspIicsIHgpCnByaW50KCdwYWNrcycsIGxlbihwYWNrcyksICd0b3RhbF9HQicsIHJvdW5kKHN1bShpbnQocFsyXSkgZm9yIHAgaW4gcGFja3MpLzFlOSwgMSksIGZsdXNoPVRydWUpCgpkZWYgZGVzdChoKToKICAgIHJldHVybiBvcy5wYXRoLmpvaW4oUEFDS0RJUiwgaFs6Ml0sIGgpCgpkZWYgZmV0Y2gocCk6CiAgICBoLCBzaXplLCBjc3osIHJwID0gcAogICAgZHN0ID0gZGVzdChoKQogICAgaWYgb3MucGF0aC5leGlzdHMoZHN0KSBhbmQgb3MucGF0aC5nZXRzaXplKGRzdCkgPT0gaW50KGNzeik6CiAgICAgICAgcmV0dXJuIDAKICAgIG9zLm1ha2VkaXJzKG9zLnBhdGguZGlybmFtZShkc3QpLCBleGlzdF9vaz1UcnVlKQogICAgbGFzdCA9IE5vbmUKICAgIGZvciBhdHRlbXB0IGluIHJhbmdlKDMpOgogICAgICAgIHRyeToKICAgICAgICAgICAgdXJsbGliLnJlcXVlc3QudXJscmV0cmlldmUoZid7Q0ROfS97cnB9L3tofScsIGRzdCArICcucGFydCcpCiAgICAgICAgICAgIGQgPSBvcGVuKGRzdCArICcucGFydCcsICdyYicpLnJlYWQoKQogICAgICAgICAgICBpZiBsZW4oZCkgIT0gaW50KGNzeik6CiAgICAgICAgICAgICAgICByYWlzZSBJT0Vycm9yKCdzaXplIG1pc21hdGNoJykKICAgICAgICAgICAgaWYgaGFzaGxpYi5zaGExKGd6aXAuZGVjb21wcmVzcyhkKSkuaGV4ZGlnZXN0KCkgIT0gaDoKICAgICAgICAgICAgICAgIHJhaXNlIElPRXJyb3IoJ2hhc2ggbWlzbWF0Y2gnKQogICAgICAgICAgICBvcy5yZW5hbWUoZHN0ICsgJy5wYXJ0JywgZHN0KQogICAgICAgICAgICByZXR1cm4gbGVuKGQpCiAgICAgICAgZXhjZXB0IEV4Y2VwdGlvbiBhcyBlOgogICAgICAgICAgICBsYXN0ID0gZQogICAgcmFpc2UgUnVudGltZUVycm9yKGYne2h9OiB7bGFzdH0nKQoKY2h1bmsgPSAwCmFjYyA9IDAKYmF0Y2ggPSBbXQoKZGVmIHVwbG9hZCgpOgogICAgZ2xvYmFsIGNodW5rLCBhY2MsIGJhdGNoCiAgICBpZiBub3QgYmF0Y2g6CiAgICAgICAgcmV0dXJuCiAgICBsaXN0ZmlsZSA9ICcvdG1wL2xpc3QudHh0JwogICAgd2l0aCBvcGVuKGxpc3RmaWxlLCAndycpIGFzIGxmOgogICAgICAgIGxmLndyaXRlKCdcbicuam9pbihvcy5wYXRoLnJlbHBhdGgoZiwgUEFDS0RJUikgZm9yIGYgaW4gYmF0Y2gpICsgJ1xuJykKICAgIHRhciA9IGYnL3RtcC9jaHVua197Y2h1bmt9LnRhcicKICAgIHN1YnByb2Nlc3MucnVuKFsndGFyJywgJ2NmJywgdGFyLCAnLUMnLCBQQUNLRElSLCAnLVQnLCBsaXN0ZmlsZV0sIGNoZWNrPVRydWUpCiAgICBzdWJwcm9jZXNzLnJ1bihbJ2doJywgJ3JlbGVhc2UnLCAndXBsb2FkJywgJ3Y1LjkuMC1kZXBzJywgdGFyLCAnLS1yZXBvJywgUkVQTywgJy0tY2xvYmJlciddLCBjaGVjaz1UcnVlKQogICAgcHJpbnQoJ1VQTE9BREVEIGNodW5rJywgY2h1bmssIG9zLnBhdGguZ2V0c2l6ZSh0YXIpLCBmbHVzaD1UcnVlKQogICAgb3MucmVtb3ZlKHRhcikKICAgIGZvciBmIGluIGJhdGNoOgogICAgICAgIG9zLnJlbW92ZShmKQogICAgY2h1bmsgKz0gMQogICAgYWNjID0gMAogICAgYmF0Y2ggPSBbXQoKd2l0aCBjZi5UaHJlYWRQb29sRXhlY3V0b3IoMTIpIGFzIGV4OgogICAgZnV0cyA9IHtleC5zdWJtaXQoZmV0Y2gsIHApOiBwWzBdIGZvciBwIGluIHBhY2tzfQogICAgZG9uZSA9IDAKICAgIGZvciBmdSBpbiBjZi5hc19jb21wbGV0ZWQoZnV0cyk6CiAgICAgICAgbiA9IGZ1LnJlc3VsdCgpCiAgICAgICAgZG9uZSArPSAxCiAgICAgICAgaWYgZG9uZSAlIDUwMCA9PSAwOgogICAgICAgICAgICBwcmludCgncHJvZ3Jlc3MnLCBkb25lLCBsZW4ocGFja3MpLCBmbHVzaD1UcnVlKQogICAgICAgIGlmIG46CiAgICAgICAgICAgIGJhdGNoLmFwcGVuZChkZXN0KGZ1dHNbZnVdKSkKICAgICAgICAgICAgYWNjICs9IG4KICAgICAgICBpZiBhY2MgPj0gQ0hVTktfQllURVM6CiAgICAgICAgICAgIHVwbG9hZCgpCnVwbG9hZCgpCnByaW50KCdBTExfVVBMT0FERUQgY2h1bmtzPScsIGNodW5rLCBmbHVzaD1UcnVlKQ==
+          B64EOF
+          base64 -d /tmp/py.b64 > fetchpacks.py
+          python3 -m py_compile fetchpacks.py && echo SCRIPT_OK
+      - name: ensure release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          cd ue/.git
-          gh release delete v5.9.0-deps --repo ${{ github.repository }} --yes 2>/dev/null || true
-          gh release create v5.9.0-deps --repo ${{ github.repository }} --title "UE 5.9.0 dependency cache" --prerelease
-          cd ue-gitdeps
-          CHUNK=0; SIZE=0; : > /tmp/list.txt
-          while IFS= read -r f; do
-            fs=$(stat -c %s "$f"); SIZE=$((SIZE+fs)); echo "$f" >> /tmp/list.txt
-            if [ $SIZE -ge 1800000000 ]; then
-              tar cf /tmp/chunk_$CHUNK.tar -T /tmp/list.txt
-              gh release upload v5.9.0-deps /tmp/chunk_$CHUNK.tar --repo ${{ github.repository }} --clobber
-              rm /tmp/chunk_$CHUNK.tar; : > /tmp/list.txt; SIZE=0; CHUNK=$((CHUNK+1))
-            fi
-          done < <(find . -type f)
-          if [ -s /tmp/list.txt ]; then
-            tar cf /tmp/chunk_$CHUNK.tar -T /tmp/list.txt
-            gh release upload v5.9.0-deps /tmp/chunk_$CHUNK.tar --repo ${{ github.repository }} --clobber
-            rm /tmp/chunk_$CHUNK.tar; CHUNK=$((CHUNK+1))
-          fi
-          echo UPLOAD_COMPLETE chunks=$CHUNK
+        run: gh release create v5.9.0-deps --repo ${{ github.repository }} --title "UE 5.9.0 dependency packs" --prerelease 2>/dev/null || true
+      - name: fetch and upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 fetchpacks.py
