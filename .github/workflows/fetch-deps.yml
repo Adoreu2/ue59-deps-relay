@@ -11,6 +11,8 @@ jobs:
     timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
+      - name: show disk layout
+        run: df -h
       - name: clone engine source
         run: git clone --depth 1 --branch 5.9.0-release https://github.com/UnrealEngine/UnrealEngine.git ue
       - name: download deps to cache with size guard
@@ -18,23 +20,27 @@ jobs:
           cd ue
           nohup ./Setup.sh --threads=16 > /tmp/setup.log 2>&1 &
           SPID=$!
+          COMPLETE=0
           while sleep 10; do
-            kill -0 $SPID 2>/dev/null || { echo SETUP_EXITED; break; }
+            if ! kill -0 $SPID 2>/dev/null; then echo SETUP_EXITED; break; fi
             CS=$(du -sxm .git/ue-gitdeps 2>/dev/null | cut -f1); CS=${CS:-0}
             NF=$(find .git/ue-gitdeps -type f 2>/dev/null | wc -l)
-            echo cache=${CS}M files=${NF}
-            if [ "$CS" -ge 30500 ] || [ "$NF" -ge 129500 ]; then sleep 6; pkill -9 -f GitDependencies; kill -9 $SPID; echo CACHE_COMPLETE; break; fi
-            FREE=$(df -m --output=avail / | tail -1)
-            [ "$FREE" -lt 12000 ] && { pkill -9 -f GitDependencies; kill -9 $SPID; echo DISK_GUARD_KILL; break; }
+            FREE=$(df -m --output=avail . | tail -1)
+            echo cache=${CS}M files=${NF} free=${FREE}M
+            if [ "$CS" -ge 30500 ] || [ "$NF" -ge 129500 ]; then COMPLETE=1; sleep 6; pkill -9 -f GitDependencies; kill -9 $SPID; echo CACHE_COMPLETE; break; fi
+            if [ "$FREE" -lt 6000 ]; then pkill -9 -f GitDependencies; kill -9 $SPID; echo DISK_GUARD_KILL; break; fi
           done
           sleep 3; pkill -9 -f GitDependencies 2>/dev/null || true
           du -sh .git/ue-gitdeps; find .git/ue-gitdeps -type f | wc -l
+          NF=$(find .git/ue-gitdeps -type f | wc -l)
+          if [ "$NF" -lt 129500 ]; then echo INCOMPLETE_CACHE; exit 1; fi
       - name: chunk-upload cache to release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd ue/.git
-          gh release create v5.9.0-deps --repo ${{ github.repository }} --title "UE 5.9.0 dependency cache" --prerelease 2>/dev/null || true
+          gh release delete v5.9.0-deps --repo ${{ github.repository }} --yes 2>/dev/null || true
+          gh release create v5.9.0-deps --repo ${{ github.repository }} --title "UE 5.9.0 dependency cache" --prerelease
           cd ue-gitdeps
           CHUNK=0; SIZE=0; : > /tmp/list.txt
           while IFS= read -r f; do
