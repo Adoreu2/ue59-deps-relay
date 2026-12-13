@@ -15,6 +15,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: write
     timeout-minutes: 60
     env:
       SHARD: ${{ inputs.shard }}
