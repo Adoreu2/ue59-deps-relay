@@ -1,0 +1,28 @@
+name: fetch-ue59-deps
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  fetch:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: clone engine source
+        run: git clone --depth 1 --branch 5.9.0-release https://github.com/UnrealEngine/UnrealEngine.git ue
+      - name: download dependencies
+        run: cd ue && ./Setup.sh --threads=16
+      - name: pack untracked payload
+        run: |
+          cd ue
+          mkdir -p /tmp/parts
+          git ls-files -z -o -i --exclude-standard | tar --null -T - -cz | split -b 1900m - /tmp/parts/deps_part_
+          ls -la /tmp/parts/
+      - name: create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd /tmp/parts
+          gh release create v5.9.0-deps --repo ${{ github.repository }} --title "UE 5.9.0 dependencies payload" --prerelease deps_part_*
