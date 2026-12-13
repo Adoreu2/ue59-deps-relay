@@ -13,19 +13,21 @@ jobs:
       - uses: actions/checkout@v4
       - name: clone engine source
         run: git clone --depth 1 --branch 5.9.0-release https://github.com/UnrealEngine/UnrealEngine.git ue
-      - name: download deps to cache then stop before extraction
+      - name: download deps to cache with size guard
         run: |
           cd ue
           nohup ./Setup.sh --threads=16 > /tmp/setup.log 2>&1 &
           SPID=$!
           while sleep 10; do
-            if ! kill -0 $SPID 2>/dev/null; then echo SETUP_EXITED; break; fi
-            if grep -q 'Updating dependencies: 100%' /tmp/setup.log; then
-              sleep 8; pkill -9 -f GitDependencies; kill -9 $SPID; echo CACHE_DONE_KILLED; break
-            fi
-            df -h / | tail -1
+            kill -0 $SPID 2>/dev/null || { echo SETUP_EXITED; break; }
+            CS=$(du -sxm .git/ue-gitdeps 2>/dev/null | cut -f1); CS=${CS:-0}
+            NF=$(find .git/ue-gitdeps -type f 2>/dev/null | wc -l)
+            echo cache=${CS}M files=${NF}
+            if [ "$CS" -ge 30500 ] || [ "$NF" -ge 129500 ]; then sleep 6; pkill -9 -f GitDependencies; kill -9 $SPID; echo CACHE_COMPLETE; break; fi
+            FREE=$(df -m --output=avail / | tail -1)
+            [ "$FREE" -lt 12000 ] && { pkill -9 -f GitDependencies; kill -9 $SPID; echo DISK_GUARD_KILL; break; }
           done
-          tail -c 300 /tmp/setup.log | tr "\r" "\n" | tail -2
+          sleep 3; pkill -9 -f GitDependencies 2>/dev/null || true
           du -sh .git/ue-gitdeps; find .git/ue-gitdeps -type f | wc -l
       - name: chunk-upload cache to release
         env:
@@ -46,7 +48,6 @@ jobs:
           if [ -s /tmp/list.txt ]; then
             tar cf /tmp/chunk_$CHUNK.tar -T /tmp/list.txt
             gh release upload v5.9.0-deps /tmp/chunk_$CHUNK.tar --repo ${{ github.repository }} --clobber
-            rm /tmp/chunk_$CHUNK.tar
-            CHUNK=$((CHUNK+1))
+            rm /tmp/chunk_$CHUNK.tar; CHUNK=$((CHUNK+1))
           fi
           echo UPLOAD_COMPLETE chunks=$CHUNK
