@@ -1,0 +1,38 @@
+name: fetch-rest
+on:
+  workflow_dispatch:
+jobs:
+  rest:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: ensure release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release view v54-rest --repo ${{ github.repository }} >/dev/null 2>&1 || gh release create v54-rest --repo ${{ github.repository }} --title 'UE 5.4.4 rest parts' --prerelease
+      - name: head size
+        run: |
+          U='https://ucs-blob-store.s3-accelerate.amazonaws.com/blobs/04/ee/172e-a676-45f0-9cb3-84fa698a7950?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Content-Sha256=UNSIGNED-PAYLOAD&X-Amz-Credential=AKIA2SBBZFECLVDBLD7E%2F20261213%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261213T130809Z&X-Amz-Expires=3600&X-Amz-Signature=50ef26c4a5ce4c74c1b7b877ec0d79ac56877f9cc0319f559899bbe17d8c3a38&X-Amz-SignedHeaders=host&response-content-disposition=inline%3Bfilename%3D%22file.zip%22%3Bfilename%2A%3DUTF-8%27%27Linux_Unreal_Engine_5.4.4.zip&x-id=GetObject'
+          curl -sI "$U" -o /tmp/h.txt
+          grep -i content-length /tmp/h.txt || true
+      - name: fetch rest from offset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          U='https://ucs-blob-store.s3-accelerate.amazonaws.com/blobs/04/ee/172e-a676-45f0-9cb3-84fa698a7950?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Content-Sha256=UNSIGNED-PAYLOAD&X-Amz-Credential=AKIA2SBBZFECLVDBLD7E%2F20261213%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261213T130809Z&X-Amz-Expires=3600&X-Amz-Signature=50ef26c4a5ce4c74c1b7b877ec0d79ac56877f9cc0319f559899bbe17d8c3a38&X-Amz-SignedHeaders=host&response-content-disposition=inline%3Bfilename%3D%22file.zip%22%3Bfilename%2A%3DUTF-8%27%27Linux_Unreal_Engine_5.4.4.zip&x-id=GetObject'
+          OFF=23635516789
+          curl -sL --retry 4 -r "${OFF}-" -o /tmp/rest.bin "$U"
+          SZ=$(stat -c %s /tmp/rest.bin)
+          echo "REST_SIZE=$SZ"
+          if [ "$SZ" -lt 1000000 ]; then echo TOO_SMALL; exit 1; fi
+          split -b 23000000 /tmp/rest.bin /tmp/rp_
+          N=0
+          for f in /tmp/rp_*; do
+            gh release upload v54-rest "$f" --repo ${{ github.repository }} --clobber
+            N=$((N+1))
+          done
+          echo "REST_PARTS=$N"
