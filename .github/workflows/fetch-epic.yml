@@ -1,0 +1,47 @@
+name: fetch-epic-544
+on:
+  workflow_dispatch:
+jobs:
+  fetch:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - name: show disk
+        shell: pwsh
+        run: Get-PSDrive C | Select-Object Name,Used,Free
+      - name: download epic 5.4.4
+        shell: pwsh
+        run: |
+          $u = 'https://ucs-blob-store.s3-accelerate.amazonaws.com/blobs/04/ee/172e-a676-45f0-9cb3-84fa698a7950?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Content-Sha256=UNSIGNED-PAYLOAD&X-Amz-Credential=AKIA2SBBZFECLVDBLD7E%2F20261213%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261213T091843Z&X-Amz-Expires=3600&X-Amz-Signature=97483d9f4c0e4b514b4b5df421e7e3a7b36015f629d10e70793bc787f8e097e3&X-Amz-SignedHeaders=host&response-content-disposition=inline%3Bfilename%3D%22file.zip%22%3Bfilename%2A%3DUTF-8%27%27Linux_Unreal_Engine_5.4.4.zip&x-id=GetObject'
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          curl.exe -L --retry 5 --retry-delay 5 -o C:\ue544.zip $u
+          $sw.Stop()
+          $f = Get-Item C:\ue544.zip
+          $mb = [math]::Round($f.Length/1MB,0)
+          $sec = [math]::Round($sw.Elapsed.TotalSeconds,1)
+          Write-Host "DOWNLOADED ${mb}MB in ${sec}s = $([math]::Round($mb/$sec,2)) MB/s"
+      - name: ensure release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete v5.4.4-parts --repo ${{ github.repository }} --yes 2>/dev/null || true
+          gh release create v5.4.4-parts --repo ${{ github.repository }} --title 'UE 5.4.4 binary parts' --prerelease
+      - name: split and upload
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd /c
+          split -b 1700m ue544.zip uepart_
+          ls -la uepart_* | head -20
+          N=0
+          for f in uepart_*; do
+            gh release upload v5.4.4-parts "$f" --repo ${{ github.repository }} --clobber
+            echo "uploaded $f"
+            N=$((N+1))
+          done
+          echo "TOTAL_PARTS=$N"
