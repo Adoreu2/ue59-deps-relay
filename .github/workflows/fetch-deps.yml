@@ -8,21 +8,45 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
       - name: clone engine source
         run: git clone --depth 1 --branch 5.9.0-release https://github.com/UnrealEngine/UnrealEngine.git ue
-      - name: download dependencies
-        run: cd ue && ./Setup.sh --threads=16 --no-cache --exclude=Android --exclude=IOS --exclude=TVOS --exclude=Mac --http-timeout-multiplier=3 --max-retries=8
-      - name: pack untracked payload
+      - name: download deps to cache then stop before extraction
         run: |
           cd ue
-          mkdir -p /tmp/parts
-          git ls-files -z -o -i --exclude-standard | tar --null -T - -cz | split -b 1900m - /tmp/parts/deps_part_
-          ls -la /tmp/parts/
-      - name: create release
+          nohup ./Setup.sh --threads=16 > /tmp/setup.log 2>&1 &
+          SPID=$!
+          while sleep 10; do
+            if ! kill -0 $SPID 2>/dev/null; then echo SETUP_EXITED; break; fi
+            if grep -q 'Updating dependencies: 100%' /tmp/setup.log; then
+              sleep 8; pkill -9 -f GitDependencies; kill -9 $SPID; echo CACHE_DONE_KILLED; break
+            fi
+            df -h / | tail -1
+          done
+          tail -c 300 /tmp/setup.log | tr "\r" "\n" | tail -2
+          du -sh .git/ue-gitdeps; find .git/ue-gitdeps -type f | wc -l
+      - name: chunk-upload cache to release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cd /tmp/parts
-          gh release create v5.9.0-deps --repo ${{ github.repository }} --title "UE 5.9.0 dependencies payload" --prerelease deps_part_*
+          cd ue/.git
+          gh release create v5.9.0-deps --repo ${{ github.repository }} --title "UE 5.9.0 dependency cache" --prerelease 2>/dev/null || true
+          cd ue-gitdeps
+          CHUNK=0; SIZE=0; : > /tmp/list.txt
+          while IFS= read -r f; do
+            fs=$(stat -c %s "$f"); SIZE=$((SIZE+fs)); echo "$f" >> /tmp/list.txt
+            if [ $SIZE -ge 1800000000 ]; then
+              tar cf /tmp/chunk_$CHUNK.tar -T /tmp/list.txt
+              gh release upload v5.9.0-deps /tmp/chunk_$CHUNK.tar --repo ${{ github.repository }} --clobber
+              rm /tmp/chunk_$CHUNK.tar; : > /tmp/list.txt; SIZE=0; CHUNK=$((CHUNK+1))
+            fi
+          done < <(find . -type f)
+          if [ -s /tmp/list.txt ]; then
+            tar cf /tmp/chunk_$CHUNK.tar -T /tmp/list.txt
+            gh release upload v5.9.0-deps /tmp/chunk_$CHUNK.tar --repo ${{ github.repository }} --clobber
+            rm /tmp/chunk_$CHUNK.tar
+            CHUNK=$((CHUNK+1))
+          fi
+          echo UPLOAD_COMPLETE chunks=$CHUNK
