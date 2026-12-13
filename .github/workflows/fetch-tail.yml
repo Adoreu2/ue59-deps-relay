@@ -1,0 +1,41 @@
+name: fetch-tail
+on:
+  workflow_dispatch:
+jobs:
+  tail:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: ensure release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view v54-tail --repo ${{ github.repository }} >/dev/null 2>&1 || gh release create v54-tail --repo ${{ github.repository }} --title 'UE 5.4.4 tail parts' --prerelease
+      - name: fetch tail range and split upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          U='https://ucs-blob-store.s3-accelerate.amazonaws.com/blobs/04/ee/172e-a676-45f0-9cb3-84fa698a7950?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Content-Sha256=UNSIGNED-PAYLOAD&X-Amz-Credential=AKIA2SBBZFECLVDBLD7E%2F20261213%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261213T123442Z&X-Amz-Expires=3600&X-Amz-Signature=7ab4d37c2ecab9f447ceb949b164dd9cdb2e1262bb2e00f0ce6b66df59271ae0&X-Amz-SignedHeaders=host&response-content-disposition=inline%3Bfilename%3D%22file.zip%22%3Bfilename%2A%3DUTF-8%27%27Linux_Unreal_Engine_5.4.4.zip&x-id=GetObject'
+          START=22500000000
+          END=23635516788
+          N=50
+          TOTAL=$((END-START+1))
+          PER=$(( (TOTAL + N - 1) / N ))
+          echo "total=$TOTAL per=$PER"
+          for i in $(seq 0 $((N-1))); do
+            S=$((START + i*PER))
+            E=$((S + PER - 1))
+            if [ $E -gt $END ]; then E=$END; fi
+            NAME=$(printf 'tail_%02d' $i)
+            curl -sL --retry 3 -r "$S-$E" -o "/tmp/$NAME" "$U"
+            SZ=$(stat -c %s "/tmp/$NAME")
+            EXP=$((E-S+1))
+            if [ "$SZ" -ne "$EXP" ]; then echo "BAD $NAME $SZ != $EXP"; exit 1; fi
+            gh release upload v54-tail "/tmp/$NAME" --repo ${{ github.repository }} --clobber
+            echo "up $NAME $SZ"
+          done
+          echo TAIL_DONE
